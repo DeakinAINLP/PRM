@@ -1,0 +1,21 @@
+{
+  "design_accuracy_difference": {
+    "unit": "fraction",
+    "ci95": [
+      0.006824430479183032,
+      0.025333857030636293
+    ],
+    "draws": 10000,
+    "seed": 0
+  },
+  "teacher_interaction": {
+    "unit": "correlation",
+    "family95": [
+      0.01899614320496602,
+      0.0427239535381504
+    ],
+    "family_size": 2,
+    "draws": 20000,
+    "seed": 20261026
+  }
+}
