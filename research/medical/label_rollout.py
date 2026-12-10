@@ -1,5 +1,7 @@
 """Estimate reachability with sampled completions from each reasoning prefix."""
 
+from record_io import labeled_steps
+
 import argparse, json, os, sys, time
 from pathlib import Path
 
@@ -26,21 +28,6 @@ def load_coverage(path):
             cov.add((int(qid), int(ti)))
     return cov
 
-def load_done(path):
-    done = set()
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    r = json.loads(line)
-                    done.add((int(r["qid"]), int(r["traj_idx"])))
-                except Exception:
-                    continue
-    return done
-
 def raw_prefix_through(raw, steps, step_idx):
     """GENERATION context prefix: the raw assistant text up to (and including) step `step_idx` (0-based),
     sliced at the real "Step N:" boundary so the continuation is byte-faithful to the policy's own output.
@@ -58,10 +45,10 @@ def build_traj_contexts(fmt_prompt, fq, steps, raw):
         depths.append(si)
     return ctxs, depths
 
-def label_rows_for_traj(qid, ti, fq, steps, per_step_fracs, terminal_target):
+def label_rows_for_traj(qid, ti, fq, steps, per_step_fracs, terminal_target, missing=None):
     """assemble reachability-schema rows: internal steps get MC fractions, terminal gets the 0/1 outcome."""
     rows = []
-    for si in range(len(steps)):
+    for si in (range(len(steps)) if missing is None else missing):
         prefix_full = "\n".join(str(s) for s in steps[:si + 1])
         target = terminal_target if si == len(steps) - 1 else per_step_fracs[si]
         rows.append({"qid": int(qid), "traj_idx": int(ti), "depth": si + 1,
@@ -83,9 +70,11 @@ def main():
     ap.add_argument("--batch_questions", type=int, default=64, help="questions per vLLM generate() call")
     ap.add_argument("--limit", type=int, default=0, help="only the first N covered trajectories (smoke)")
     args = ap.parse_args()
+    if args.K < 1 or args.batch_questions < 1:
+        ap.error("--K and --batch_questions must be positive")
 
     cov = load_coverage(args.coverage)
-    done = load_done(args.out)
+    done = labeled_steps(args.out)
     from generate import VLLMBackend
     backend = VLLMBackend(args.model, dtype="bfloat16", max_model_len=args.max_model_len,
                           gpu_memory_utilization=args.gpu_memory_utilization)
@@ -93,8 +82,6 @@ def main():
     sp = SP(n=args.K, temperature=args.temperature, top_p=args.top_p, max_tokens=args.max_tokens)
 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    from record_io import repair_trailing_newline
-    repair_trailing_newline(args.out)
     out_f = open(args.out, "a", encoding="utf-8")
     n_traj = n_rows = 0
     t0 = time.time()
@@ -108,20 +95,24 @@ def main():
         for bi, b in enumerate(batch):
             ctxs, depths = build_traj_contexts(backend.format_prompt, b["fq"], b["steps"], b["raw"])
             for c, d in zip(ctxs, depths):
-                contexts.append(c); owner.append((bi, d))
+                if d in b["missing"]:
+                    contexts.append(c); owner.append((bi, d))
         fracs = {bi: {} for bi in range(len(batch))}
         if contexts:
             outs = backend.llm.generate(contexts, sp, use_tqdm=False)
+            if len(outs) != len(owner) or any(len(out.outputs) != args.K for out in outs):
+                raise ValueError("Incomplete rollout batch")
             for (bi, d), out in zip(owner, outs):
                 b = batch[bi]
                 reached = sum(1 for o in out.outputs
                               if exact_match(extract_answer(o.text), b["gt"], options=b["options"]))
                 fracs[bi][d] = reached / max(args.K, 1)
         for bi, b in enumerate(batch):
-            per_step = [fracs[bi].get(si, 0.0) for si in range(len(b["steps"]) - 1)]
-            rows = label_rows_for_traj(b["qid"], b["ti"], b["fq"], b["steps"], per_step, b["term_target"])
+            rows = label_rows_for_traj(b["qid"], b["ti"], b["fq"], b["steps"], fracs[bi],
+                                      b["term_target"], b["missing"])
             for r in rows:
                 out_f.write(json.dumps(r, ensure_ascii=False) + "\n")
+                done.add((r["qid"], r["traj_idx"], r["depth"]))
             n_traj += 1; n_rows += len(rows)
         out_f.flush()
         el = time.time() - t0
@@ -139,14 +130,15 @@ def main():
             gt = rec.get("gt_answer", "")
             for t in rec.get("trajectories", []):
                 ti = int(t.get("traj_idx", -1))
-                if (qid, ti) not in cov or (qid, ti) in done:
+                if (qid, ti) not in cov:
                     continue
                 steps = [str(s) for s in t.get("steps", [])]
-                if not steps:
+                missing = [si for si in range(len(steps)) if (qid, ti, si + 1) not in done]
+                if not missing:
                     continue
                 term = 1.0 if exact_match(t.get("extracted_answer"), gt, options=options) else 0.0
                 batch.append({"qid": qid, "ti": ti, "fq": fq, "steps": steps, "raw": t.get("raw", ""),
-                              "gt": gt, "options": options, "term_target": term})
+                              "gt": gt, "options": options, "term_target": term, "missing": missing})
                 if args.limit and (n_traj + len(batch)) >= args.limit:
                     flush_batch(batch); batch = []; stop = True; break
             if len(batch) >= args.batch_questions:

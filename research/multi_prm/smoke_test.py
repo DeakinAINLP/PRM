@@ -1,4 +1,6 @@
 """Exercise the matched network and file interface using synthetic CPU features."""
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -45,13 +47,24 @@ class MatchedExperiment(unittest.TestCase):
             co, missing, mp = pack["Xs"].split(2, dim=-1)
             torch.testing.assert_close(missing, (co + mp) / 2)
 
+    def test_evaluation_output_cannot_overwrite_checkpoint(self):
+        with tempfile.TemporaryDirectory() as temp:
+            checkpoint = Path(temp) / "fuser.pt"
+            checkpoint.write_bytes(b"existing checkpoint")
+            args = ["run.py", "predict", "--input", "test.jsonl",
+                    "--model", str(checkpoint), "--output", str(checkpoint)]
+            with patch.object(sys, "argv", args), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    main()
+            self.assertEqual(checkpoint.read_bytes(), b"existing checkpoint")
+
     def test_fit_predict_and_fold(self):
         torch.set_num_threads(1)
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp)
             train = write_manifest(out, "train", 5)
             evaluation = write_manifest(out, "test", 2)
-            model, oof, picks = out / "tiny.pt", out / "oof.jsonl", out / "test.jsonl"
+            model, oof, picks = out / "tiny.pt", out / "oof.jsonl", out / "predictions.jsonl"
             args = ["run.py", "fit", "--train", str(train), "--heads", *HEADS, "--model",
                     str(model), "--epochs", "1", "--hold-out-fold", "1", "--oof-predictions", str(oof)]
             with patch.object(sys, "argv", args):
@@ -60,6 +73,7 @@ class MatchedExperiment(unittest.TestCase):
             with patch.object(sys, "argv", ["run.py", "predict", "--input", str(evaluation),
                                             "--model", str(model), "--output", str(picks)]):
                 main()
+            self.assertEqual(len(read_features(evaluation, HEADS, training=False)), 2)
             rows = [json.loads(line) for line in picks.read_text().splitlines()]
             self.assertEqual([r["question_id"] for r in rows], ["test-0", "test-1"])
             for row in rows:

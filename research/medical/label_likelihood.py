@@ -2,6 +2,8 @@
 
 from device import resolve_device
 
+from record_io import labeled_steps
+
 import argparse, json, os, sys, time
 
 from formats import build_vmc_prompt
@@ -36,21 +38,6 @@ def gt_index(gt_answer, options):
         if str(o).strip() == g:
             return i
     return -1
-
-def load_done(out_path):
-    done = set()
-    if os.path.exists(out_path):
-        with open(out_path, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    r = json.loads(line)
-                    done.add((int(r["qid"]), int(r["traj_idx"])))
-                except Exception:
-                    continue
-    return done
 
 def main():
     ap = argparse.ArgumentParser()
@@ -127,7 +114,7 @@ def main():
         return out
 
     cov = load_coverage(args.coverage)
-    done = load_done(args.out)
+    done = labeled_steps(args.out)
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     fout = open(args.out, "a", encoding="utf-8")
 
@@ -152,10 +139,6 @@ def main():
                 wrong = [lps[j] for j in range(len(options)) if j != gi]
                 return lps[gi] - (max(wrong) if wrong else 0.0)
 
-            if qid not in base_cache:
-                base_cache[qid] = netinfo("")
-            ni0 = base_cache[qid]
-
             trajs = rec.get("trajectories", [])
             if args.max_traj_per_q:
                 trajs = trajs[:args.max_traj_per_q]
@@ -163,13 +146,15 @@ def main():
                 ti = int(t.get("traj_idx", -1))
                 if cov is not None and (qid, ti) not in cov:
                     continue
-                if (qid, ti) in done:
-                    continue
                 steps = t.get("steps", [])
-                if not steps:
+                missing = [si for si in range(len(steps)) if (qid, ti, si + 1) not in done]
+                if not missing:
                     continue
+                if qid not in base_cache:
+                    base_cache[qid] = netinfo("")
+                ni0 = base_cache[qid]
                 n_traj += 1
-                for si in range(len(steps)):
+                for si in missing:
                     prefix = "\n".join(steps[: si + 1])
                     ni = netinfo(prefix)
                     mcnig = max(min(ni - ni0, args.clip), -args.clip)
@@ -179,6 +164,7 @@ def main():
                         "full_question": fq, "prefix_full": prefix,
                         "target": float(target),
                     }, ensure_ascii=False) + "\n")
+                    done.add((qid, ti, si + 1))
                     n_rows += 1
                 if n_traj % 50 == 0:
                     fout.flush()

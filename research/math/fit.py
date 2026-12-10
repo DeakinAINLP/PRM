@@ -13,6 +13,24 @@ from prepare import file_id, publish
 from prm_runtime import HIDDEN_WIDTH
 
 
+def feature_sources(root):
+    """Record the source snapshots when reading prepare.py's feature files."""
+    sources = {}
+    for head in HIDDEN_WIDTH:
+        path = root / head / ".run"
+        if path.is_file():
+            stamp = json.loads(path.read_text())
+            digest = stamp.get("weights_and_tokenizer_sha256")
+            if (stamp.get("action") != "score" or stamp.get("head") != head
+                    or not isinstance(digest, str) or len(digest) != 64
+                    or any(ch not in "0123456789abcdef" for ch in digest)):
+                raise ValueError(f"Invalid feature signature for {head}")
+            sources[head] = (stamp["format"], digest)
+    if sources and set(sources) != set(HIDDEN_WIDTH):
+        raise ValueError("Missing feature signature for one of the two heads")
+    return sources
+
+
 def bags_from(features, manifest, moments=None):
     """Manifest order defines the question order for seeded minibatch shuffling."""
     bags = []
@@ -180,6 +198,7 @@ def main():
     torch.set_num_interop_threads(1)
     torch.use_deterministic_algorithms(True)
     if args.action == "train":
+        sources = feature_sources(args.features)
         train_set, moments = bags_from(args.features, args.train)
         dev_set, _ = bags_from(args.features, args.dev, moments)
         train_ids = {b["uid"] for b in train_set}
@@ -188,11 +207,13 @@ def main():
             raise ValueError("Training and validation question IDs overlap")
         state, epoch, hits = train(train_set, dev_set, args.seed, args.cell)
         model = dict(cell=args.cell, seed=args.seed, epoch=epoch, moments=moments, state=state,
-                     fit_ids=sorted(train_ids | dev_ids))
+                     fit_ids=sorted(train_ids | dev_ids), feature_sources=sources)
         publish(args.output, lambda f: torch.save(model, f))
         print(f"Selected epoch {epoch} with {hits}/{len(dev_set)} validation questions correct.")
     else:
         saved = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
+        if saved.get("feature_sources") and feature_sources(args.features) != saved["feature_sources"]:
+            raise ValueError("Evaluation PRM snapshots or feature formats differ from training")
         test_set, _ = bags_from(args.features, args.test, saved["moments"])
         if set(saved["fit_ids"]) & {b["uid"] for b in test_set}:
             raise ValueError("Test IDs overlap training or validation")

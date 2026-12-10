@@ -1,13 +1,14 @@
 """Command-line analysis of candidate-level scores."""
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from .data import read_questions
 from .metrics import compare, fit_scale
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("compare", help="compare two PRMs on the same candidates")
@@ -16,7 +17,7 @@ def main():
     run.add_argument("--method", choices=["rank", "score"], default="rank")
     run.add_argument("--train", type=Path, help="disjoint calibration questions for score averaging")
     run.add_argument("--picks", type=Path, help="write per-question selections as JSON lines")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if (args.method == "score") != bool(args.train):
         parser.error("--method score requires --train; rank averaging uses no calibration file")
@@ -38,6 +39,12 @@ def main():
             for row in selections:
                 print(json.dumps(row), file=output)
     print(json.dumps(summary, indent=2, allow_nan=False))
+
+
+def compare_main():
+    """Installed prm-compare also accepts the original explicit subcommand."""
+    args = sys.argv[1:]
+    main(args if args[:1] == ["compare"] else ["compare", *args])
 
 
 if __name__ == "__main__":

@@ -37,6 +37,26 @@ The script also computes both native PRM accuracies, majority vote, rank averagi
 
 **MATH-500.** [Qwen2.5-Math-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Math-1.5B-Instruct/tree/aafeb0fc6f22cbf0eaeed126eff8be45b0360a35) generated 16 candidates per problem with temperature 0.7, top-p 0.95 and a 2,048-token generation limit. The two frozen scorers were [Qwen2.5-Math-7B-PRM800K](https://huggingface.co/Qwen/Qwen2.5-Math-7B-PRM800K/tree/9d6e292f6ccfd474fa44461ce6d5b80d08d8f3c7) and [Granite-3.3-8B-Math-PRM-v2](https://huggingface.co/ibm-granite/granite-3.3-8b-math-prm-v2/tree/301abdda78cbea2bac9a04653eedf7ab9b3a3959). Both used minimum step score for native trajectory selection. The joint step-level Residual fuser took aligned hidden vectors from both scorers and their standardized step logits. It trained on 500 original MATH training problems and selected its epoch on another 200 training problems held out for validation. It was evaluated on all 500 MATH-500 problems. The 0.817 result is the four-seed mean for this fixed hidden-vector fusion. The ID manifest uses the original MATH paths, so held-out validation items have a `train/` prefix in their question IDs. [MATH-500 test set](https://huggingface.co/datasets/HuggingFaceH4/MATH-500/tree/6e4ed1a2a79af7d8630a6b768ec859cb5af4d3be) · [Original MATH benchmark](https://github.com/hendrycks/math)
 
+## Score new medical candidates
+
+[The medical transfer scorer](score_medical.py) applies all four scale/weight conditions to the same Correctness and Progress features for one fusion seed. Supply the source checkpoint and **two target refits** for that seed. One target network was fitted with the MedQA training scale (ST) and the other with the target training scale (TT). Changing only the scale reuses the source network. Each target directory contains its final `MODEL.pt`, `METADATA.json` and `STATS.json`. The source checkpoint is the `cell_step_free.pt` format of the [medical fuser](../../research/medical/fit_fusion.py).
+
+To fit the target checkpoints from labeled training features and score the held-out questions, run the following for one seed. Use `--dataset mmlu` with the six-subject MMLU features for the other medical target. Choose a fresh output directory and the corresponding MedQA source checkpoint for each seed (0–3).
+
+```sh
+python3 -m pip install -e '.[learn]' numpy
+python3 experiments/transfer/fit_medical.py --dataset pubmedqa --seed 0 \
+  --correctness train/correctness/shard_*.pt --progress train/progress/shard_*.pt \
+  --source medqa/seed0/cell_step_free.pt --out target/seed0
+python3 experiments/transfer/score_medical.py \
+  --correctness test/correctness/shard_*.pt --progress test/progress/shard_*.pt \
+  --source medqa/seed0/cell_step_free.pt --st target/seed0/ST --tt target/seed0/TT > seed0.jsonl
+```
+
+The [target fitting script](fit_medical.py) reads the training IDs and five fold assignments from the supplied dataset's [published split](splits/). For ST it retains the source scale throughout. For TT it estimates moments using every question on the training side of each fold. Both networks start from fresh, matched per-seed initializations and fit on questions with both correct and incorrect candidates. Validation accuracy on all held-out questions selects the earliest best epoch, with a maximum of 30 epochs and patience 6. Each network is refitted on the full training split for the median of its five selected epoch counts.
+
+Each matching pair of CPU PyTorch shards maps question IDs to a `trajs` dictionary. Each candidate contains `step_scores` (probabilities) and `hiddens` (one vector per step). Training shards also need the binary final-answer `label` for each candidate. PubMedQA uses PubMed IDs. MMLU accepts the public `subject/split/row` keys or their original integer cache IDs. Both heads must use the same candidate and step identities, with Correctness candidates stored in their original pool order for tie breaking. The scorer outputs the ordered candidate IDs, every trajectory score and the selected ID for each condition. Test scoring takes no labels. The published outcome CSVs support table reproduction directly. Scoring the original pools from features requires their hidden vectors and fitted checkpoints, which are outside this repository.
+
 ## Use the records
 
 - [Question splits](splits/) identify every training, validation and test problem used. In medical training rows, `fold` is the held-out fold (0–4). The mathematics experiment has one fixed development split.

@@ -7,7 +7,7 @@ from answers import strict_option_match
 import argparse, json, os, sys
 
 from formats import build_vmc_prompt
-from record_io import partial_path, load_done_qids, append_question, read_partial_records, repair_trailing_newline
+from record_io import partial_path, load_done_qids, append_question, read_partial_records
 
 PROMPT_SUFFIX = "\n\nCritique:"
 VERDICT_SCAFFOLD = "\nVerdict:"
@@ -115,7 +115,6 @@ def main():
         return scores
 
     partial = partial_path(args.out)
-    repair_trailing_newline(partial)
     done_qids = load_done_qids(partial)
     if done_qids:
         print(f"resume: {len(done_qids)} questions already scored in {os.path.basename(partial)}", flush=True)
@@ -172,7 +171,7 @@ def main():
                       f"elapsed={el/60:.1f}m eta={(total_q - done_now) / max(rate, 1e-9) / 60:.1f}m", flush=True)
     pf.close()
 
-    records = read_partial_records(partial)
+    records = read_partial_records(partial, qids)
     torch.save({"method": args.method_name, "split": args.split, "aggregation_default": "min",
                 "records": records}, args.out)
     try:

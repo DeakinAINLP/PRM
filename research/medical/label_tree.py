@@ -5,6 +5,7 @@ from pathlib import Path
 
 from trajectory import parse_trajectory, build_cumulative_prefix, extract_answer
 from answers import exact_match
+from record_io import repair_trailing_newline
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -93,18 +94,40 @@ def emit_rows(qid, fq, root):
     return rows
 
 def load_done(path):
-    done = set()
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    done.add(int(json.loads(line)["qid"]))
-                except Exception:
-                    continue
-    return done
+    """Recover complete trees. New records declare their tree's row count."""
+    repair_trailing_newline(path)
+    done, total = set(), 0
+    if not os.path.exists(path):
+        return done, total
+    with open(path, "rb+") as f:
+        current, expected, count, start = None, None, 0, 0
+        while True:
+            pos = f.tell()
+            line = f.readline()
+            if not line:
+                break
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            qid = int(row["qid"])
+            if qid != current:
+                if expected is not None and count != expected:
+                    raise ValueError(f"Incomplete tree {current} before the end of {path}")
+                if qid in done:
+                    raise ValueError(f"Duplicate tree {qid} in {path}")
+                done.add(qid)
+                current, start, count, expected = qid, pos, 0, row.get("tree_nodes")
+            if row["traj_idx"] != count or row.get("tree_nodes") != expected:
+                raise ValueError(f"Inconsistent node sequence in tree {qid}")
+            count += 1
+            total += 1
+            if expected is not None and count > expected:
+                raise ValueError(f"Unexpected node count in tree {qid}")
+        if expected is not None and count < expected:
+            f.truncate(start)
+            done.remove(current)
+            total -= count
+    return done, total
 
 def label_batch(batch, backend, N_sim, B, D_max, c_uct, temperature, top_p, max_tokens):
     """batched MCTS: advance R trees in lockstep, 1 simulation each per round, batching the R generates."""
@@ -123,6 +146,8 @@ def label_batch(batch, backend, N_sim, B, D_max, c_uct, temperature, top_p, max_
             sels.append((node, path, b))
         if prompts:
             outs = backend.llm.generate(prompts, sp, use_tqdm=False)
+            if len(outs) != len(sels) or any(len(out.outputs) != 1 for out in outs):
+                raise ValueError("Incomplete tree-expansion batch")
             for (node, path, b), out in zip(sels, outs):
                 expand_and_backup(node, path, out.outputs[0].text, b["gt"], b["options"], D_max)
     return trees
@@ -146,17 +171,17 @@ def main():
     ap.add_argument("--max_questions", type=int, default=0, help="cap on #questions (0 = until max_rows)")
     args = ap.parse_args()
 
-    done = load_done(args.out)
+    done, n_rows = load_done(args.out)
+    n_q = len(done)
+    if n_rows >= args.max_rows or (args.max_questions and n_q >= args.max_questions):
+        Path(args.out + ".done").write_text(f"{n_q} trees, {n_rows} rows\n", encoding="utf-8")
+        return
     from generate import VLLMBackend
     backend = VLLMBackend(args.model, dtype="bfloat16", max_model_len=args.max_model_len,
                           gpu_memory_utilization=args.gpu_memory_utilization)
 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    from record_io import repair_trailing_newline
-    repair_trailing_newline(args.out)
     out_f = open(args.out, "a", encoding="utf-8")
-    n_rows = sum(1 for _ in open(args.out, encoding="utf-8")) if os.path.exists(args.out) else 0
-    n_q = len(done)
     t0 = time.time()
 
     def flush(batch):
@@ -164,7 +189,9 @@ def main():
         trees = label_batch(batch, backend, args.N_sim, args.B, args.D_max, args.c_uct,
                             args.temperature, args.top_p, args.max_tokens)
         for tree, b in zip(trees, batch):
-            for r in emit_rows(b["qid"], b["fq"], tree):
+            rows = emit_rows(b["qid"], b["fq"], tree)
+            for r in rows:
+                r["tree_nodes"] = len(rows)
                 out_f.write(json.dumps(r, ensure_ascii=False) + "\n")
                 n_rows += 1
             n_q += 1
@@ -184,7 +211,7 @@ def main():
                 continue
             batch.append({"qid": qid, "fq": rec.get("full_question", rec["question"]),
                           "gt": rec.get("gt_answer", ""), "options": rec.get("options", [])})
-            if len(batch) >= args.batch_questions:
+            if len(batch) >= args.batch_questions or (args.max_questions and n_q + len(batch) >= args.max_questions):
                 flush(batch); batch = []
                 if n_rows >= args.max_rows or (args.max_questions and n_q >= args.max_questions):
                     stop = True

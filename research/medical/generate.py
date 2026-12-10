@@ -3,6 +3,7 @@
 from device import resolve_device
 
 from answers import strict_option_match
+from record_io import repair_trailing_newline
 
 import argparse
 import json
@@ -137,6 +138,29 @@ class HFBackend:
             results.append(decoded)
         return results
 
+def normalize_question(item: Dict, row_index: Optional[int] = None) -> Dict:
+    qid = item.get("question_id")
+    if "question_id" not in item and "answer_idx" in item and isinstance(item.get("options"), dict):
+        qid = row_index
+    if type(qid) is not int:
+        raise ValueError("Set an integer question_id matching the split before generating candidates")
+    options = item.get("options")
+    if isinstance(options, dict):
+        letters = list("ABCDE"[:len(options)])
+        if set(options) != set(letters):
+            raise ValueError(f"Question {qid}: expected consecutive option letters starting at A")
+        options = [options[letter] for letter in letters]
+    if (not isinstance(options, list) or not 2 <= len(options) <= 5
+            or not all(isinstance(text, str) and text.strip() for text in options)):
+        raise ValueError(f"Question {qid}: expected 2 to 5 nonempty answer options")
+    gold = item.get("answer_idx", item.get("answer"))
+    if not isinstance(gold, str) or gold.strip().upper() not in list("ABCDE"[:len(options)]):
+        raise ValueError(f"Question {qid}: expected a gold option letter in answer_idx or answer")
+    if not isinstance(item.get("question"), str) or not item["question"].strip():
+        raise ValueError(f"Question {qid}: empty question text")
+    return dict(item, question_id=qid, options=options, answer=gold.strip().upper())
+
+
 def build_full_question(item: Dict) -> str:
     options = item.get("options", [])
     q = item.get("question", "")
@@ -209,7 +233,11 @@ def main():
     args = parser.parse_args()
 
     logger.info(f"Loading test data from {args.test_path}")
-    test_data = read_jsonl(args.test_path)
+    test_data = [normalize_question(row, i) for i, row in enumerate(read_jsonl(args.test_path))]
+    if len({row["question_id"] for row in test_data}) != len(test_data):
+        parser.error("duplicate question_id in the input pool")
+    if min(args.batch_questions, args.n_samples) < 1 or min(args.q_start, args.n_questions) < 0:
+        parser.error("batch size and sample count must be positive; question windows must be nonnegative")
     if args.q_start > 0 or args.n_questions > 0:
         end = args.q_start + args.n_questions if args.n_questions > 0 else len(test_data)
         test_data = test_data[args.q_start:end]
@@ -222,14 +250,18 @@ def main():
 
     done_qids = set()
     if args.resume and os.path.exists(out_path):
+        repair_trailing_newline(out_path)
         with open(out_path, "r", encoding="utf-8") as f:
             for line in f:
-                try:
-                    done_qids.add(json.loads(line)["question_id"])
-                except Exception:
-                    pass
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                qid = row["question_id"]
+                if qid in done_qids or len(row["trajectories"]) != args.n_samples:
+                    raise ValueError(f"Question {qid}: duplicate or incomplete candidate record")
+                done_qids.add(qid)
         logger.info(f"  Resume: {len(done_qids)} already done; "
-                    f"{len(test_data) - len(done_qids)} remaining.")
+                    f"{sum(q['question_id'] not in done_qids for q in test_data)} remaining.")
 
     todo = [q for q in test_data if q.get("question_id") not in done_qids]
     if not todo:
@@ -259,6 +291,8 @@ def main():
                 batch, n_samples=args.n_samples,
                 temperature=args.temperature, max_tokens=args.max_tokens,
             )
+            if len(generations) != len(batch) or any(len(candidates) != args.n_samples for candidates in generations):
+                raise ValueError("Generator returned an incomplete batch of candidates")
             gen_time = time.time() - t0
             records = process_outputs_into_records(batch, generations, gen_time)
             for r in records:

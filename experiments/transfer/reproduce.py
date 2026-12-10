@@ -1,6 +1,7 @@
 """Recompute Table 5 from paired, per-question correctness records."""
 import argparse
 import csv
+from collections import Counter
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 import random
@@ -31,6 +32,16 @@ def load(task):
     ids = [r["question_id"] for r in split_rows]
     if len(set(ids)) != len(ids):
         raise ValueError(f"{task}: duplicate question across splits")
+    training_size = {"pubmedqa": 500, "mmlu": 132, "math500": 500}[task]
+    expected = {"train": training_size, "test": SIZES[task][0]}
+    if task == "math500":
+        expected["dev"] = 200
+    if Counter(r["split"] for r in split_rows) != expected:
+        raise ValueError(f"{task}: incomplete train, development or test split")
+    if task != "math500":
+        folds = {r["fold"] for r in split_rows if r["split"] == "train"}
+        if folds != {"0", "1", "2", "3", "4"} or any(r["fold"] for r in split_rows if r["split"] == "test"):
+            raise ValueError(f"{task}: fitting folds must cover the training split only")
     test = {r["question_id"] for r in split_rows if r["split"] == "test"}
     with (HERE / "outcomes" / (task + ".csv")).open(newline="") as f:
         rows = list(csv.DictReader(f))

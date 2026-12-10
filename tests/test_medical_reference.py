@@ -50,6 +50,103 @@ class MedicalReferenceTests(unittest.TestCase):
             content = (p / "summary.md").read_text()
             self.assertIn("joined trajectories = 6 over 2 questions", content)
             self.assertIn("| **A** | 1.00 | -0.87 |", content)
+            with self.assertRaisesRegex(AssertionError, "requested aggregation needs step scores"):
+                run_script("compare_channels.py", "--caches", p / "A.pt", "--candidate-cap", "3",
+                           "--agg", "A:min", "--out", p / "summary.md")
+
+    def import_reference(self, module):
+        from unittest.mock import patch
+        import importlib
+        with patch.object(sys, "path", [str(MEDICAL)] + sys.path):
+            return importlib.import_module(module)
+
+    def test_native_aggregators(self):
+        scorer = self.import_reference("score_scalar")
+        self.assertEqual(scorer.resolve_default_agg("reachability", None, "Likelihood"), "product")
+        self.assertEqual(scorer.resolve_default_agg("correctness", None, "medprm"), "min")
+        self.assertEqual(scorer.resolve_default_agg("correctness", None, "Correctness"), "skip_last_mean")
+        self.assertEqual(scorer.resolve_default_agg("correctness", "last", "MedPRM"), "last")
+
+    def test_medqa_generation_uses_option_text_and_gold_letter(self):
+        generator = self.import_reference("generate")
+        raw = {"question_id": 16, "question": "Choose.", "options": {"B": "second", "A": "first"},
+               "answer": "second", "answer_idx": "B"}
+        row = generator.normalize_question(raw)
+        upstream = {k: v for k, v in raw.items() if k != "question_id"}
+        self.assertEqual(generator.normalize_question(upstream, 16), row)
+        self.assertEqual(generator.build_full_question(row), "Choose.\n\nOptions:\n  A. first\n  B. second")
+        reported, = generator.process_outputs_into_records([row], [["The answer is B."]], 1.0)
+        self.assertTrue(reported["vote"]["is_correct"])
+        self.assertTrue(reported["trajectories"][0]["is_correct"])
+        self.assertRaises(ValueError, generator.normalize_question, dict(raw, answer_idx="second"))
+        self.assertRaises(ValueError, generator.normalize_question, dict(raw, question_id=None))
+
+    def test_original_training_bags_preserve_folds_and_repeated_candidates(self):
+        import gzip
+        archive = MEDICAL.parents[1] / "experiments/medqa/data/copr_train_step_scores.jsonl.gz"
+        with tempfile.TemporaryDirectory() as temp:
+            dest = Path(temp) / "bags.jsonl"
+            run_script("build_fusion_bags.py", "--from-step-scores", archive, "--out", dest)
+            with gzip.open(archive, "rt") as source:
+                raw = [json.loads(line) for line in source]
+            bags = [json.loads(line) for line in dest.read_text().splitlines()]
+            self.assertEqual(len(bags), 1117)
+            self.assertEqual(len(bags), len(raw))
+            for row, bag in zip(raw, bags):
+                self.assertEqual((row["question_id"], row["fold"]), (bag["qid"], bag["fold"]))
+                self.assertEqual(list(zip(row["candidate_ids"], row["correct"])),
+                                 [(t["traj_idx"], t["label"]) for t in bag["trajs"]])
+
+    def test_scoring_resume_keeps_complete_questions(self):
+        io = self.import_reference("record_io")
+        with tempfile.TemporaryDirectory() as temp:
+            p = Path(temp) / "partial.jsonl"
+            first = json.dumps({"qid": 1, "records": [{"qid": 1}]})
+            p.write_text(first + "\n" + '{"qid":2,')
+            self.assertEqual(io.load_done_qids(p), {1})
+            self.assertEqual(p.read_text(), first + "\n")
+            p.write_text(first)
+            self.assertEqual(io.load_done_qids(p), {1})
+            self.assertTrue(p.read_text().endswith("\n"))
+            self.assertRaises(ValueError, io.read_partial_records, p, {1, 2})
+            self.assertEqual(io.read_partial_records(p, {1}), [{"qid": 1}])
+            p.write_text(first + "\nnot JSON\n")
+            self.assertRaises(ValueError, io.load_done_qids, p)
+
+    def test_label_resume_is_step_or_tree_complete(self):
+        io = self.import_reference("record_io")
+        tree = self.import_reference("label_tree")
+        rollout = self.import_reference("label_rollout")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "labels.jsonl"
+            record = {"qid": 3, "traj_idx": 0, "depth": 1}
+            path.write_text(json.dumps(record) + '\n{"qid":')
+            self.assertEqual(io.labeled_steps(path), {(3, 0, 1)})
+            rows = rollout.label_rows_for_traj(3, 0, "Question", ["one", "two", "three"], {1: 0.5}, 1, [1, 2])
+            self.assertEqual([(r["depth"], r["target"]) for r in rows], [(2, 0.5), (3, 1.0)])
+            complete = json.dumps(dict(record, tree_nodes=1)) + "\n"
+            partial = json.dumps(dict(record, qid=4, tree_nodes=2)) + "\n"
+            path.write_text(complete + partial)
+            self.assertEqual(tree.load_done(path), ({3}, 1))
+            self.assertEqual(path.read_text(), complete)
+
+    @unittest.skipUnless(importlib.util.find_spec("torch") and importlib.util.find_spec("numpy"),
+                         "optional PyTorch and NumPy dependencies")
+    def test_incomplete_and_misaligned_feature_shards(self):
+        import torch
+        extractor = self.import_reference("extract_features")
+        trainer = self.import_reference("fit_fusion")
+        features = {"label": 1, "step_scores": [.4, .5], "hiddens": torch.zeros(2, 3)}
+        shard = {7: {"trajs": {0: features}}}
+        self.assertRaises(ValueError, extractor.check_shard, shard, [7, 8], {7: {0}, 8: {0}}, 1)
+        self.assertRaises(ValueError, extractor.check_shard, shard, [7], {7: None}, 32)
+        extractor.check_shard(shard, [7], {7: {0}}, 1)
+        short = dict(features, step_scores=[.4], hiddens=torch.zeros(1, 3))
+        self.assertRaises(ValueError, trainer.check_feature_pair, 7, 0, features, short, 1)
+        with tempfile.TemporaryDirectory() as temp:
+            bag = Path(temp) / "bag.jsonl"
+            bag.write_text(json.dumps({"qid": 7, "fold": 0, "trajs": [{"traj_idx": 1, "label": 1}]}) + "\n")
+            self.assertRaises(ValueError, trainer.build_dataset, bag, shard, shard, "min", "min")
 
     def test_public_label_preparation(self):
         with tempfile.TemporaryDirectory() as temp:

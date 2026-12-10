@@ -56,7 +56,10 @@ def original_results():
     for pair in ORIGINAL_PAIRS:
         rows = predictions[pair]
         verify_panel(rows, 1273, range(4))
-        cv = {cell: mean_column(training[pair], cell) for cell in CELLS}
+        cv_rows = training[pair]
+        if sorted(int(row["seed"]) for row in cv_rows) != list(range(4)):
+            raise ValueError(f"Expected four distinct training seeds for {pair}")
+        cv = {cell: mean_column(cv_rows, cell) for cell in CELLS}
         first = mean_column(rows, "head1_hit")
         second = mean_column(rows, "head2_hit")
         reference = "head1_hit" if first >= second else "head2_hit"

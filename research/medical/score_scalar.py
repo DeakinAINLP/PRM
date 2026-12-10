@@ -15,8 +15,7 @@ def load_qids(path):
         return set(json.load(f)["qids"])
 
 def _agg(steps, how):
-    """Trajectory score from per-step scores. analyze_complementarity sweeps ALL
-    aggregations from step_scores; this only sets the convenience `score` field."""
+    """Trajectory score from the native head aggregation."""
     if not steps:
         return 0.0
     if how == "mean":
@@ -28,14 +27,15 @@ def _agg(steps, how):
     if how == "product":
         p = 1.0
         for s in steps:
-            p *= max(min(float(s), 1.0), 0.0)
+            p *= max(min(float(s), 1.0), 1e-6)
         return float(p)
     return float(min(steps))
 
-def resolve_default_agg(head_type, override):
+def resolve_default_agg(head_type, override, method_name=None):
     if override:
         return override
-    return "skip_last_mean" if head_type == "correctness" else "min"
+    named = {"likelihood": "product", "medprm": "min"}
+    return named.get((method_name or "").lower(), "skip_last_mean" if head_type == "correctness" else "min")
 
 def main():
     ap = argparse.ArgumentParser()
@@ -53,13 +53,13 @@ def main():
     ap.add_argument("--method_name", default=None,
                     help="cache 'method' label; defaults to head_type. Use 'MedPRM'/'Likelihood' "
                          "when a method reuses the correctness/reachability prompt+head architecture.")
-    ap.add_argument("--default_agg", default=None,
+    ap.add_argument("--default_agg", choices=["min", "mean", "last", "skip_last_mean", "product"], default=None,
                     help="convenience score-field aggregation; defaults per head_type "
                          "(analyze sweeps all aggs from step_scores regardless).")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     method_name = args.method_name or args.head_type
-    dagg = resolve_default_agg(args.head_type, args.default_agg)
+    dagg = resolve_default_agg(args.head_type, args.default_agg, method_name)
 
     import torch
     try:
@@ -170,7 +170,7 @@ def main():
                       f"elapsed={el/60:.1f}m eta={(total_q - done_now) / max(rate, 1e-9) / 60:.1f}m", flush=True)
     pf.close()
 
-    records = read_partial_records(partial)
+    records = read_partial_records(partial, qids)
     torch.save({"method": method_name, "split": args.split, "aggregation_default": dagg,
                 "records": records}, args.out)
     try:

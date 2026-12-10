@@ -146,10 +146,14 @@ def main():
     args = ap.parse_args()
     if args.candidate_cap < 2:
         ap.error("--candidate-cap must be at least two")
+    if any(os.path.realpath(args.out) == os.path.realpath(p) for p in args.caches):
+        ap.error("--out must differ from the input caches")
 
     forced = dict(x.split(":") for x in args.variant)
 
     forced_agg = dict(x.split(":") for x in args.agg)
+    if forced.keys() & forced_agg.keys():
+        ap.error("choose either an aggregation or a variant for each method")
 
     methods, scores, iscorr = [], {}, {}
     variant_tables = {}
@@ -177,9 +181,13 @@ def main():
             if k in sc:
                 raise ValueError(f"{m}: duplicate candidate {k}")
             iscorr[k] = bool(outcome)
-            if m in forced_agg and "step_scores" in r:
+            if m in forced_agg:
+                if len(r.get("step_scores", [])) == 0:
+                    raise ValueError(f"{m}: requested aggregation needs step scores for candidate {k}")
                 sc[k] = agg_traj(r["step_scores"], forced_agg[m])
-            elif m in forced and "variants" in r:
+            elif m in forced:
+                if forced[m] not in r.get("variants", {}):
+                    raise ValueError(f"{m}: missing requested variant {forced[m]} for candidate {k}")
                 sc[k] = float(r["variants"][forced[m]])
             else:
                 sc[k] = float(r["score"])
@@ -191,6 +199,9 @@ def main():
         if any("step_scores" in r for r in recs):
             step_tables[m] = recs
 
+    unknown = (forced.keys() | forced_agg.keys()) - scores.keys()
+    if unknown:
+        ap.error(f"no input cache for {', '.join(sorted(unknown))}")
     common = set.intersection(*[set(sc) for sc in scores.values()])
     if not common:
         raise ValueError("scoring caches have no common candidate IDs")

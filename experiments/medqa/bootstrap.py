@@ -1,21 +1,49 @@
-"""Replay the paired, family-adjusted intervals for the Table 3b experiments."""
+"""Recompute the MedQA headline interval and Table 3b family-adjusted comparisons."""
 import argparse
 import csv
 import random
 from collections import defaultdict
 from pathlib import Path
 
-from reproduce import read_rows
+from reproduce import read_rows, verify_panel
+
+
+def headline_interval(np):
+    """Ordinary paired question bootstrap for the four-seed Correctness + Progress fuser."""
+    rows = [row for row in read_rows("original_test.csv.gz") if row["pair"] == "Co+Pr"]
+    verify_panel(rows, 1273, range(4))
+    differences = np.empty((4, 1273), dtype=float)
+    for row in rows:
+        differences[int(row["seed"]), int(row["question_id"])] = (
+            int(row["step_residual"]) - int(row["head2_hit"])
+        )
+    per_question = differences.mean(axis=0)
+    rng = np.random.default_rng(0)
+    draws = np.empty(10000)
+    for start in range(0, len(draws), 100):
+        sample = rng.integers(0, len(per_question), size=(100, len(per_question)))
+        draws[start:start + 100] = per_question[sample].mean(axis=1)
+    bounds = np.quantile(draws, [0.025, 0.975])
+    return 100 * per_question.mean(), 100 * bounds[0], 100 * bounds[1]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, help="write all comparisons as CSV")
+    parser.add_argument("--output", type=Path, help="write the 54 Table 3b comparisons as CSV")
+    parser.add_argument("--headline-only", action="store_true", help="only replay the original Table 3a interval")
     args = parser.parse_args()
+    if args.headline_only and args.output:
+        parser.error("--output writes Table 3b comparisons; omit it with --headline-only")
     try:
         import numpy as np
     except ImportError as exc:
         raise SystemExit("This optional replay uses NumPy: python -m pip install numpy") from exc
+
+    gain, lo, hi = headline_interval(np)
+    print(f"Table 3a: Correctness + Progress over Progress: {gain:+.3f} pp "
+          f"(paired 95% CI [{lo:.3f}, {hi:.3f}]).")
+    if args.headline_only:
+        return
 
     systems = defaultdict(dict)
     groups = {}

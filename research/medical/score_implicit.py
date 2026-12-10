@@ -178,7 +178,7 @@ def main():
                       f"elapsed={el/60:.1f}m eta={(total_q - done_now) / max(rate, 1e-9) / 60:.1f}m", flush=True)
     pf.close()
 
-    records = read_partial_records(partial)
+    records = read_partial_records(partial, qids)
     torch.save({"method": "implicit", "split": args.split, "beta": beta,
                 "aggregation_default": DEFAULT_AGG, "records": records}, args.out)
     try:

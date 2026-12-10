@@ -40,43 +40,52 @@ def load_shards(d):
         raise ValueError(f"no question records in {d}/shard_*.pt")
     return out
 
+def check_feature_pair(qid, tid, left, right, label):
+    n = len(left["step_scores"])
+    if label not in (0, 1) or left["label"] != label or right["label"] != label:
+        raise ValueError(f"conflicting outcomes for question {qid}, trajectory {tid}")
+    if (not n or len(right["step_scores"]) != n or
+            any(part["hiddens"].ndim != 2 or part["hiddens"].shape[0] != n
+                for part in (left, right))):
+        raise ValueError(f"unaligned steps or hidden features for question {qid}, trajectory {tid}")
+
+
 def build_dataset(bags_path, sh_a, sh_b, agg_a, agg_b, restrict_folds=None):
     """-> list of bags: {qid, fold, labels[T], zA[T], zB[T], la[list of [n]], lb, hA[list of [n,d]], hB}"""
     bags = []
-    for l in open(bags_path, encoding="utf-8"):
-        if not l.strip():
-            continue
-        r = json.loads(l)
-        qid = int(r["qid"])
-        if qid not in sh_a or qid not in sh_b:
-            continue
-        if restrict_folds is not None and r["fold"] not in restrict_folds:
-            continue
-        ta, tb = sh_a[qid]["trajs"], sh_b[qid]["trajs"]
-        labels, zA, zB, la, lb, hA, hB = [], [], [], [], [], [], []
-        for t in r["trajs"]:
-            ti = int(t["traj_idx"])
-            if ti not in ta or ti not in tb:
+    seen = set()
+    with open(bags_path, encoding="utf-8") as source:
+        for l in source:
+            if not l.strip():
                 continue
-            A, B = ta[ti], tb[ti]
-            n = min(len(A["step_scores"]), len(B["step_scores"]))
-            if n == 0:
+            r = json.loads(l)
+            qid = int(r["qid"])
+            if restrict_folds is not None and r["fold"] not in restrict_folds:
                 continue
-            label = t["label"]
-            if label not in (0, 1) or A["label"] != label or B["label"] != label:
-                raise ValueError(f"conflicting training outcomes for question {qid}, trajectory {ti}")
-            if A["hiddens"].shape[0] < n or B["hiddens"].shape[0] < n:
-                raise ValueError(f"missing hidden features for question {qid}, trajectory {ti}")
-            labels.append(int(label))
-            zA.append(agg_logit_list(A["step_scores"][:n], agg_a))
-            zB.append(agg_logit_list(B["step_scores"][:n], agg_b))
-            la.append(torch.tensor([safe_logit(p) for p in A["step_scores"][:n]], dtype=torch.float32))
-            lb.append(torch.tensor([safe_logit(p) for p in B["step_scores"][:n]], dtype=torch.float32))
-            hA.append(A["hiddens"][:n])
-            hB.append(B["hiddens"][:n])
-        if labels and any(labels) and not all(labels):
-            bags.append({"qid": qid, "fold": r["fold"], "labels": labels, "zA": zA, "zB": zB,
-                         "la": la, "lb": lb, "hA": hA, "hB": hB})
+            if qid in seen:
+                raise ValueError(f"duplicate training bag for question {qid}")
+            seen.add(qid)
+            if qid not in sh_a or qid not in sh_b:
+                raise ValueError(f"missing training features for question {qid}")
+            ta, tb = sh_a[qid]["trajs"], sh_b[qid]["trajs"]
+            labels, zA, zB, la, lb, hA, hB = [], [], [], [], [], [], []
+            for t in r["trajs"]:
+                ti = int(t["traj_idx"])
+                if ti not in ta or ti not in tb:
+                    raise ValueError(f"missing training candidate {ti} for question {qid}")
+                A, B = ta[ti], tb[ti]
+                label = t["label"]
+                check_feature_pair(qid, ti, A, B, label)
+                labels.append(int(label))
+                zA.append(agg_logit_list(A["step_scores"], agg_a))
+                zB.append(agg_logit_list(B["step_scores"], agg_b))
+                la.append(torch.tensor([safe_logit(p) for p in A["step_scores"]], dtype=torch.float32))
+                lb.append(torch.tensor([safe_logit(p) for p in B["step_scores"]], dtype=torch.float32))
+                hA.append(A["hiddens"])
+                hB.append(B["hiddens"])
+            if labels and any(labels) and not all(labels):
+                bags.append({"qid": qid, "fold": r["fold"], "labels": labels, "zA": zA, "zB": zB,
+                             "la": la, "lb": lb, "hA": hA, "hB": hB})
     return bags
 
 def std_stats(bags):
@@ -440,11 +449,7 @@ def main():
                 raise ValueError(f"unaligned test candidate IDs for question {qid}")
             for tid, left in a.items():
                 right = b[tid]
-                n = min(len(left["step_scores"]), len(right["step_scores"]))
-                if left["label"] not in (0, 1) or left["label"] != right["label"]:
-                    raise ValueError(f"conflicting test labels for question {qid}, trajectory {tid}")
-                if n < 1 or min(left["hiddens"].shape[0], right["hiddens"].shape[0]) < n:
-                    raise ValueError(f"missing features for question {qid}, trajectory {tid}")
+                check_feature_pair(qid, tid, left, right, left["label"])
         hdim = next(iter(ta[qids[0]]["trajs"].values()))["hiddens"].shape[-1]
         rows = ["| cell | Sel-Acc |", "|---|---|"]
         picks = {}
@@ -463,22 +468,14 @@ def main():
                 cell = Cell(kind, hdim); cell.load_state_dict(ck["state"]); cell.eval()
             hits, pk = [], {}
             for q in qids:
-                trajs = sorted(set(ta[q]["trajs"]) & set(tb[q]["trajs"]))
-                if not trajs:
-                    continue
-                ns = [min(len(ta[q]["trajs"][t]["step_scores"]), len(tb[q]["trajs"][t]["step_scores"]))
-                      for t in trajs]
-                bag = {"labels": [ta[q]["trajs"][t]["label"] for t in trajs],
-                       "zA": [agg_logit_list(ta[q]["trajs"][t]["step_scores"][:n], args.agg_a)
-                              for t, n in zip(trajs, ns)],
-                       "zB": [agg_logit_list(tb[q]["trajs"][t]["step_scores"][:n], args.agg_b)
-                              for t, n in zip(trajs, ns)],
-                       "la": [torch.tensor([safe_logit(p) for p in ta[q]["trajs"][t]["step_scores"][:n]])
-                              for t, n in zip(trajs, ns)],
-                       "lb": [torch.tensor([safe_logit(p) for p in tb[q]["trajs"][t]["step_scores"][:n]])
-                              for t, n in zip(trajs, ns)],
-                       "hA": [ta[q]["trajs"][t]["hiddens"][:n] for t, n in zip(trajs, ns)],
-                       "hB": [tb[q]["trajs"][t]["hiddens"][:n] for t, n in zip(trajs, ns)]}
+                trajs = sorted(ta[q]["trajs"])
+                a, b = ta[q]["trajs"], tb[q]["trajs"]
+                bag = {"labels": [a[t]["label"] for t in trajs],
+                       "zA": [agg_logit_list(a[t]["step_scores"], args.agg_a) for t in trajs],
+                       "zB": [agg_logit_list(b[t]["step_scores"], args.agg_b) for t in trajs],
+                       "la": [torch.tensor([safe_logit(p) for p in a[t]["step_scores"]]) for t in trajs],
+                       "lb": [torch.tensor([safe_logit(p) for p in b[t]["step_scores"]]) for t in trajs],
+                       "hA": [a[t]["hiddens"] for t in trajs], "hB": [b[t]["hiddens"] for t in trajs]}
                 bag = prep_bag(bag)
                 with torch.no_grad():
                     if kind == "headA":

@@ -6,7 +6,7 @@
 
 When two process reward models (PRMs) reach similar accuracy, do they select correct answers on the same questions? We compare nine PRM designs on shared sets of candidate solutions and evaluate learned and training-free ways to combine their scores at the step and trajectory levels. On MedQA, combining a PRM that scores whether a step is correct with one that scores whether it advances the solution raises accuracy from **70.7% to 73.0%**. Fusion can recover a correct solution even when neither PRM ranked it first.
 
-[![Overview of the nine PRMs, the shared-candidate evaluation, and the fusion methods](paper/overview.png)](paper/fig1_overview.pdf)
+![Overview of the nine PRMs, the shared-candidate evaluation, and the fusion methods](paper/fig1_overview.svg)
 
 ## Results
 
@@ -23,7 +23,7 @@ For PubMedQA and MMLU, we freeze the MedQA PRMs and fit the fuser on the target 
 
 ## Quick start
 
-From the repository root, reproduce the paper's results using Python 3.9+ and the included evaluation records.
+From the repository root, recompute the MedQA fusion results, design comparisons, and transfer table using Python 3.9+ and the included records.
 
 ```sh
 python3 experiments/medqa/reproduce.py             # MedQA fusion (Table 3 and Figure 3)

@@ -2,7 +2,7 @@
 
 from answers import strict_option_match
 
-import argparse, json, os, random, sys
+import argparse, gzip, json, os, random, sys
 from collections import Counter
 
 try:
@@ -13,10 +13,39 @@ except Exception:
 def up(x):
     return str(x).upper() if x is not None else ""
 
+def restore_released_bags(path, output):
+    """Read the original fold and sampled slot sequence from the published step scores."""
+    opener = gzip.open if path.endswith(".gz") else open
+    bags = []
+    seen = set()
+    with opener(path, "rt", encoding="utf-8") as stream:
+        for line in stream:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            qid, fold = row["question_id"], row["fold"]
+            ids, outcomes = row["candidate_ids"], row["correct"]
+            if (qid in seen or fold not in range(5) or len(ids) != len(outcomes)
+                    or set(outcomes) != {0, 1}):
+                raise ValueError(f"invalid released training bag for question {qid}")
+            seen.add(qid)
+            bags.append({"qid": qid, "fold": fold, "trajs": [
+                {"traj_idx": tid, "label": outcome} for tid, outcome in zip(ids, outcomes)]})
+    if not bags:
+        raise ValueError("no training bags in the score file")
+    os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
+    with open(output, "w", encoding="utf-8") as dest:
+        for bag in bags:
+            print(json.dumps(bag), file=dest)
+    print(f"Restored {len(bags)} training bags from {path}")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bon", required=True)
-    ap.add_argument("--coverage", required=True)
+    source = ap.add_mutually_exclusive_group(required=True)
+    source.add_argument("--bon", help="sample new training bags from a candidate pool")
+    source.add_argument("--from-step-scores", help="restore the original bags from the released training JSONL or JSONL.GZ")
+    ap.add_argument("--coverage", help="trajectory-level supervision coverage used with --bon")
     ap.add_argument("--out", required=True)
     ap.add_argument("--n_questions", type=int, default=1500)
     ap.add_argument("--k", type=int, default=12, help="trajectories per bag")
@@ -29,6 +58,11 @@ def main():
                     help="disable the default coverage-TRAJECTORY exclusion (not recommended: those "
                          "trajectories fed the heads' training rows)")
     args = ap.parse_args()
+    if args.from_step_scores:
+        restore_released_bags(args.from_step_scores, args.out)
+        return
+    if not args.coverage:
+        ap.error("--bon requires --coverage")
     rng = random.Random(args.seed)
 
     cov = set()

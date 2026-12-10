@@ -3,7 +3,6 @@ import argparse
 import gzip
 import json
 import math
-import sys
 from pathlib import Path
 
 import torch
@@ -51,8 +50,8 @@ def read_features(manifest, heads, training):
             bag["labels"] = item["correct"]
             if type(bag["fold"]) is not int or bag["fold"] not in range(5):
                 raise ValueError("Training folds must be 0–4")
-            if not isinstance(bag["labels"], list) or any(type(x) not in (bool,int) or x not in (0,1)
-                                                         for x in bag["labels"]):
+            if (not isinstance(bag["labels"], list) or len(bag["labels"]) != len(ids)
+                    or any(type(x) not in (bool, int) or x not in (0, 1) for x in bag["labels"])):
                 raise ValueError("Training outcomes must be a binary list aligned to candidate_ids")
         bags.append(bag)
     if not bags or len({b["qid"] for b in bags}) != len(bags):
@@ -66,7 +65,7 @@ def read_features(manifest, heads, training):
 
 
 def write_predictions(records, path):
-    with path.open("w", encoding="utf-8") as f:
+    with path.open("x", encoding="utf-8") as f:
         for row in records:
             record = {"question_id": row["qid"], "candidate_id": row["traj_idx"],
                       "scores_in_candidate_order": row["candidate_scores"]}
@@ -89,6 +88,12 @@ def main():
     test.add_argument("--model", type=Path, required=True)
     test.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    outputs = ([args.model, args.oof_predictions] if args.action == "fit" else [args.output])
+    outputs = [p for p in outputs if p is not None]
+    if len({p.resolve() for p in outputs}) != len(outputs) or any(p.exists() for p in outputs):
+        parser.error("Each output needs its own unused path")
+    for path in outputs:
+        path.parent.mkdir(parents=True, exist_ok=True)
     if args.action == "fit":
         if args.epochs < 1 or len(set(args.heads)) != len(args.heads):
             parser.error("Use positive epochs and distinct PRMs")
@@ -105,9 +110,10 @@ def main():
         model, stats, meta = fit(fit_data, config, args.seed, epochs=args.epochs)
         if held_data:
             write_predictions(predict(model, held_data, stats), args.oof_predictions)
-        torch.save({"config": meta["config"], "statistics": stats, "weights": model.state_dict(),
-                    "training_groups": sorted(set(meta["training_group_keys"])),
-                    "seed": args.seed, "epochs": args.epochs}, args.model)
+        with args.model.open("xb") as f:
+            torch.save({"config": meta["config"], "statistics": stats, "weights": model.state_dict(),
+                        "training_groups": sorted(set(meta["training_group_keys"])),
+                        "seed": args.seed, "epochs": args.epochs}, f)
         print(f"Fitted {meta['parameters']:,} parameters on {len(fit_data)} training questions.")
     else:
         saved = torch.load(args.model, map_location="cpu", weights_only=True)

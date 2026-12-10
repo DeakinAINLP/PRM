@@ -22,9 +22,9 @@ All six scalar heads use a LoRA adapter and a scalar MLP. The two input layouts 
 
 ## A medical candidate pool
 
-Run these examples from the repository root on a model server. Supply a local model directory or obtain access to the [Llama 3.1 8B Instruct base](https://huggingface.co/meta-llama/Llama-3.1-8B-Instruct). The medical pipeline uses PyTorch, Transformers, PEFT and NumPy. The vLLM generator is optional; its alternative is the Hugging Face generator. Match the accelerator backend to your installation. The paper used Ascend for the large-model jobs.
+Run these examples from the repository root on a model server. Supply a local model directory or obtain access to the [Llama 3.1 8B Instruct base](https://huggingface.co/meta-llama/Llama-3.1-8B-Instruct). The medical pipeline uses PyTorch, Transformers, PEFT and NumPy. The vLLM generator is optional for pool generation. The rollout and tree labeling scripts use vLLM. The optional MedPRM label-validation report also uses scikit-learn. Match the accelerator backend to your installation. The paper used Ascend for the large-model jobs.
 
-The generator reads JSON Lines. Each row has an integer `question_id`, a `question` string, ordered `options` strings, the uppercase gold `answer` letter, and optionally `related_docs` in retrieval order. The answer is used to grade candidates after generation. The standard MedQA test pool contains 32 candidate slots per question. The reference programs use the test split’s numeric IDs; a new pool requires its own ID list.
+The generator reads the original five-option US MedQA JSON Lines file directly. Options are keyed by letter, and `answer_idx` identifies the correct option. On the complete upstream split, the zero-based row number is the question ID. For a reordered or filtered file, supply the original integer `question_id` on each row. An ordered list of options with the gold letter in `answer` is also supported. Supply `related_docs` in retrieval order for evidence-based PRMs. The generator uses the gold letter to grade candidates after generation. The paper's test pool contains 32 candidates per question.
 
 ```sh
 python research/medical/generate.py --test_path inputs/medqa_test.jsonl \
@@ -49,11 +49,17 @@ python research/medical/score_scalar.py --head_type correctness --method_name Co
   --max_traj_per_q 32 --top_k 5 --device npu:0 --out outputs/correctness_scores.pt
 ```
 
-For the Progress scorer use `--head_type reachability --method_name Progress` and its own adapter. For the MedPRM scorer use `--head_type correctness --method_name MedPRM --default_agg min` and its own adapter. Save one scoring cache per channel. [Native-score analysis](compare_channels.py) takes caches from the same run and computes single-model and pairwise metrics. The paper’s 36-pair matrix uses within-question Spearman correlation with average ranks for ties and excludes questions with a constant ranking. See the [design comparison](../../experiments/design_controls/README.md) and the [score-format example](../../docs/fusion.md).
+For the Progress scorer use `--head_type reachability --method_name Progress` and its own adapter. Use `--head_type correctness --method_name MedPRM` for MedPRM and `--head_type reachability --method_name Likelihood` for Likelihood. These names select the paper’s minimum and product aggregators, respectively. Save one scoring cache per channel. [Native-score analysis](compare_channels.py) takes caches from the same run and computes single-model and pairwise metrics. The paper’s 36-pair matrix uses within-question Spearman correlation with average ranks for ties and excludes questions with a constant ranking. See the [design comparison](../../experiments/design_controls/README.md) and the [score-format example](../../docs/fusion.md).
 
 ## Fit the Table 3a operators
 
-1. Use [build_fusion_bags.py](build_fusion_bags.py) with `--bon`, `--coverage` and `--out` on the training split. Coverage lists the trajectories used for PRM supervision. Reference bags exclude these trajectories, retain mixed outcomes, and store the cross-validation fold and candidate slot order.
+1. Restore the original 1,117 training bags and their five folds directly from the released step scores. Keep the 12 slots in their recorded order, including repeated candidate IDs. To sample bags for a new experiment instead, supply `--bon` and `--coverage` to [build_fusion_bags.py](build_fusion_bags.py); the default excludes trajectories used for PRM supervision.
+
+   ```sh
+   python research/medical/build_fusion_bags.py \
+     --from-step-scores experiments/medqa/data/copr_train_step_scores.jsonl.gz \
+     --out inputs/fusion_bags.jsonl
+   ```
 2. Run [extract_features.py](extract_features.py) once for each head. Supply its input layout, adapter, base model, the training candidate file, `--bags` and `--out_dir`. Repeat on the test candidate file with `--split test1273` in place of `--bags`. This writes aligned step scores and hidden vectors keyed by question and trajectory.
 3. Run the original five-fold training and refit on the model server. The command below illustrates one training seed; the reported average uses seeds 0, 1, 2 and 3 with separate output directories.
 

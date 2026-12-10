@@ -21,7 +21,10 @@ def paired_designs():
     pairs = defaultdict(dict)
     for row in read_csv("paired_design_accuracy.csv"):
         pair = (row["head1"], int(row["head1_seed"]), row["head2"], int(row["head2_seed"]))
-        pairs[pair][int(row["fuser_seed"])] = float(row["selection_accuracy"])
+        seed = int(row["fuser_seed"])
+        if seed in pairs[pair]:
+            raise ValueError(f"Repeated design pair and fusion seed: {pair}, {seed}")
+        pairs[pair][seed] = float(row["selection_accuracy"])
     if len(pairs) != 6 or any(set(x) != set(range(4)) for x in pairs.values()):
         raise ValueError("Expected six pairs, each with four fusion seeds")
     same = [mean(values.values()) for (a, _, b, _), values in pairs.items() if a == b]
@@ -46,6 +49,12 @@ def teacher_scope():
         set(by_condition[c]) != set(group_ids) for c in conditions
     ):
         raise ValueError("Incomplete matched question groups")
+
+    qids = [int(by_condition[conditions[0]][g]["question_id"]) for g in group_ids]
+    if set(qids) != set(group_ids) or any(
+        int(by_condition[c][g]["question_id"]) != qids[g] for c in conditions for g in group_ids
+    ):
+        raise ValueError("Question identities differ across paired teacher-view rows")
 
     scores = {}
     for view in ("prefix", "full"):

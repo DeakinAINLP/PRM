@@ -2,7 +2,7 @@
 
 In the MATH-500 experiment, one policy sampled 16 solutions to each problem. Two independently released math PRMs then scored every step of every solution. Only the small fusion network was trained. Its four-seed test accuracy was 0.817, compared with 0.804 for Qwen and 0.786 for Granite. For the exact published per-question outcomes and adjusted interval, use the [Table 5 replay](../../experiments/transfer/README.md).
 
-This directory provides two entry points. `prepare.py` generates or scores candidate pools with local model snapshots. `fit.py` trains and evaluates the hidden-vector fuser on aligned features and candidate-level correctness records. You can also start with your own 16-candidate pools or compatible precomputed features.
+Use `prepare.py` to generate or score candidate pools, `grade.py` to compare candidates’ final answers with references, and `fit.py` to train or evaluate the hidden-vector fuser. You can also start with your own 16-candidate pools or compatible precomputed features.
 
 ## Models and environment
 
@@ -44,9 +44,15 @@ Each head produces one NumPy `.npz` per question, named with the SHA-256 of the 
 
 ## 3. Fit the fuser with training outcomes
 
-For each split, prepare a JSONL outcome manifest in the order of the corresponding [split list](../../experiments/transfer/splits/math500.csv). Each line has `question_id`, the `pool_id` from the candidate record, and `correct` (16 binary final-answer correctness labels in candidate order). The paper graded the answer inside the last boxed or fboxed command using the [PRM800K grader](https://github.com/openai/prm800k/tree/7ecc794703b2877f63226f2477a49b34f9b25163/prm800k/grading), with a three-second symbolic-comparison limit. An unfinished final box or a missing box counted as incorrect. A new pool needs its own grades. The outcome files in the Table 5 replay contain correctness for the selected candidates and are used for evaluation summaries.
+Create `references/train.jsonl`, `references/dev.jsonl` and `references/test.jsonl` with `question_id` and a string `answer` in the [published split order](../../experiments/transfer/splits/math500.csv). For MATH records containing a worked solution only, `boxed_answer(solution)` in `grade.py` extracts its final boxed answer. Keep reference answers separate from model inputs.
+
+Use the [original PRM800K grader](https://github.com/openai/prm800k/tree/7ecc794703b2877f63226f2477a49b34f9b25163/prm800k/grading) at revision `7ecc794703b2877f63226f2477a49b34f9b25163`. Set `GRADER_ROOT` to the checkout's `prm800k/` directory containing `grading/`. The evaluation used `sympy==1.13.3`, `mpmath==1.3.0` and `pylatexenc==2.10`. Run the symbolic grader in an isolated Linux CPU environment. The last `\boxed` or `\fbox` is used; an absent or unfinished final box scores zero. Each symbolic comparison has a three-second budget.
 
 ```sh
+for split in train dev; do
+  python grade.py --pools "pools/$split" --references "references/$split.jsonl" \
+    --grader-root "$GRADER_ROOT" --output "grades/$split.jsonl"
+done
 for seed in 0 1 2 3; do
   python fit.py train --features features/fit --train grades/train.jsonl \
     --dev grades/dev.jsonl --cell joint --seed "$seed" --output "models/joint-$seed.pt"
@@ -62,10 +68,12 @@ python prepare.py score --head qwen_prm --model "$QWEN_PRM" --device "$DEVICE" \
   --input pools/test --output features/test/qwen_prm
 python prepare.py score --head granite_prm --model "$GRANITE_PRM" --device "$DEVICE" \
   --input pools/test --output features/test/granite_prm
+python grade.py --pools pools/test --references references/test.jsonl \
+  --grader-root "$GRADER_ROOT" --output grades/test.jsonl
 for seed in 0 1 2 3; do
   python fit.py evaluate --features features/test --test grades/test.jsonl \
     --checkpoint "models/joint-$seed.pt" --output "predictions/joint-$seed.jsonl"
 done
 ```
 
-The test run uses the saved training means, standard deviations and selected weights. Each prediction records the question ID, selected candidate index (zero-based) and final-answer correctness. The paper averages the four seed-specific accuracies. The public export was checked on CPU against the experiment implementation for the joint model and both single-head controls, including forward values, losses and gradients, and through a small train/save/load/evaluate run. Original full-size candidate pools, model snapshots and feature caches are external inputs to the model-level workflow.
+Each grade record contains the question ID, the pool digest and 16 binary candidate outcomes in generation order. The test run uses the saved training means, standard deviations and selected weights. For features produced by `prepare.py`, the checkpoint also binds each scorer to its weights and tokenizer digest; evaluation checks these against the test feature directories. Each prediction records the question ID, selected candidate index (zero-based) and final-answer correctness. The paper averages the four seed-specific accuracies. To repeat selection on the recorded test outcomes, use the Table 5 replay. Training from features requires newly generated candidates and features or equivalent precomputed inputs.

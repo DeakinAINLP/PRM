@@ -20,6 +20,21 @@ def load_bags(path):
             sel[int(r["qid"])] = set(int(t["traj_idx"]) for t in r["trajs"])
     return sel
 
+def check_shard(shard, expected, selection, candidate_cap):
+    if shard.keys() != set(expected):
+        raise ValueError("feature shard does not contain exactly the requested questions")
+    for qid, question in shard.items():
+        trajectories = question["trajs"]
+        wanted = selection[qid]
+        wanted = set(range(candidate_cap)) if wanted is None else wanted
+        if trajectories.keys() != wanted:
+            raise ValueError(f"feature shard has incomplete candidate slots for question {qid}")
+        for tid, row in trajectories.items():
+            n = len(row["step_scores"])
+            if not n or row["hiddens"].ndim != 2 or row["hiddens"].shape[0] != n:
+                raise ValueError(f"unaligned step features for question {qid}, trajectory {tid}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--head_type", choices=["correctness", "reachability"], required=True)
@@ -50,15 +65,23 @@ def main():
     qids_sorted = sorted(sel)
     shard_of = {q: i // SHARD_Q for i, q in enumerate(qids_sorted)}
     n_shards = (len(qids_sorted) + SHARD_Q - 1) // SHARD_Q
-    done_shards = {s for s in range(n_shards)
-                   if os.path.exists(os.path.join(args.out_dir, f"shard_{s:04d}.pt"))}
+    if not qids_sorted or args.max_traj_per_q < 1:
+        ap.error("features require nonempty question IDs and a positive candidate cap")
+    import torch
+    done_shards = set()
+    for s in range(n_shards):
+        shard_path = os.path.join(args.out_dir, f"shard_{s:04d}.pt")
+        if os.path.exists(shard_path):
+            saved = torch.load(shard_path, map_location="cpu", weights_only=True, mmap=True)
+            check_shard(saved, qids_sorted[s * SHARD_Q:(s + 1) * SHARD_Q], sel, args.max_traj_per_q)
+            del saved
+            done_shards.add(s)
     print(f"{args.head_type}: {len(qids_sorted)} questions -> {n_shards} shards "
           f"({len(done_shards)} already done) -> {args.out_dir}", flush=True)
     if len(done_shards) == n_shards:
         print("all shards complete -> nothing to do (model not loaded)", flush=True)
         return
 
-    import torch
     try:
         import torch_npu
     except ImportError:
@@ -115,16 +138,26 @@ def main():
     n_done, t0 = 0, time.time()
 
     def write_shard(s):
-        torch.save(dict(bufs.pop(s)), os.path.join(args.out_dir, f"shard_{s:04d}.pt"))
+        data = bufs.pop(s)
+        check_shard(data, qids_sorted[s * SHARD_Q:(s + 1) * SHARD_Q], sel, args.max_traj_per_q)
+        destination = os.path.join(args.out_dir, f"shard_{s:04d}.pt")
+        torch.save(data, destination + ".tmp")
+        os.replace(destination + ".tmp", destination)
+        done_shards.add(s)
 
+    existing_shards = set(done_shards)
+    seen = set()
     with open(args.bon, encoding="utf-8") as f:
         for line in f:
             if not line.strip():
                 continue
             rec = json.loads(line)
             qid = int(rec["question_id"])
-            if qid not in sel or shard_of[qid] in done_shards:
+            if qid not in sel or shard_of[qid] in existing_shards:
                 continue
+            if qid in seen:
+                raise ValueError(f"duplicate candidate-pool question {qid}")
+            seen.add(qid)
             s = shard_of[qid]
             fq = rec.get("full_question", rec["question"])
             gt = str(rec.get("gt_answer", "")).upper()
@@ -149,7 +182,7 @@ def main():
                 entry["trajs"][int(t.get("traj_idx", -1))] = {
                     "label": 1 if strict_option_match(t.get("extracted_answer"), gt) else 0,
                     "step_scores": [float(x) for x in scores],
-                    "hiddens": __import__("torch").cat(hiddens, dim=0),
+                    "hiddens": torch.cat(hiddens, dim=0),
                 }
             bufs.setdefault(s, {})[qid] = entry
             if len(bufs[s]) == shard_sizes[s]:
@@ -158,13 +191,13 @@ def main():
             _empty_cache()
             if n_done % 25 == 0:
                 el = time.time() - t0; rate = n_done / max(el, 1e-9)
-                remain = len(qids_sorted) - len(done_shards) * SHARD_Q - n_done
+                remain = len(qids_sorted) - sum(shard_sizes[s] for s in existing_shards) - n_done
                 print(f"  {n_done} q this run | {rate:.3f} q/s eta={remain/max(rate,1e-9)/60:.0f}m", flush=True)
-    for s in sorted(bufs):
-        print(f"  WARNING: shard {s} incomplete ({len(bufs[s])}/{shard_sizes[s]} questions in bon) "
-              f"-> writing partial", flush=True)
-        write_shard(s)
-    print(f"done: {n_done} questions scored (+{len(done_shards)} shards pre-existing) -> {args.out_dir}", flush=True)
+    if len(done_shards) != n_shards:
+        missing = [q for q in qids_sorted if q not in seen and shard_of[q] not in existing_shards]
+        raise ValueError(f"candidate pool is missing {len(missing)} required questions "
+                         f"(first IDs: {missing[:5]})")
+    print(f"done: {n_done} questions scored (+{len(existing_shards)} shards pre-existing) -> {args.out_dir}", flush=True)
 
 if __name__ == "__main__":
     main()

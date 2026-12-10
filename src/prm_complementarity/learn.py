@@ -122,11 +122,14 @@ def train(config, widths, bags, epochs, seed, batch_size, validation=None):
     lr = 0.2 if config["operator"] == "fixed" else 0.003
     optimizer = torch.optim.Adam(model.parameters(), lr=lr, foreach=False)
     best_accuracy, best_epoch = -1.0, 0
+    best_state = None
     for epoch in range(1, epochs + 1):
         model.train()
         for start in range(0, len(bags), batch_size):
             batch = bags[start:start + batch_size]
             loss = torch.stack([margin_loss(model(bag, stats), labels(bag)) for bag in batch]).mean()
+            if not torch.isfinite(loss):
+                raise ValueError("nonfinite training loss; check the input feature values")
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
@@ -137,13 +140,17 @@ def train(config, widths, bags, epochs, seed, batch_size, validation=None):
             accuracy = sum(hits) / len(hits)
             if accuracy > best_accuracy:
                 best_epoch, best_accuracy = epoch, accuracy
+                best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
             elif epoch - best_epoch >= 6:
                 break
+    if best_state is not None:
+        model.load_state_dict(best_state)
     model.eval()
     return model, stats, best_epoch, best_accuracy
 
 
 def save_checkpoint(path, checkpoint):
+    path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, prefix="prm-fusion-", delete=False) as output:
         temp = Path(output.name)
     try:
