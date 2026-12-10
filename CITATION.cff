@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: "Please cite the AAAI 2027 paper if you use the code or accompanying experimental records."
+title: "Understanding Complementarity among Process Reward Models"
+type: software
+repository-code: "https://github.com/DeakinAINLP/PRM"
+authors:
+  - family-names: Gu
+    given-names: Xungang
+  - family-names: Liu
+    given-names: Ming
+  - family-names: Li
+    given-names: Gang
+  - family-names: Wang
+    given-names: Hua
+  - family-names: Zhang
+    given-names: He
+  - family-names: Xu
+    given-names: Ruohua
+preferred-citation:
+  type: conference-paper
+  title: "Understanding Complementarity among Process Reward Models"
+  year: 2027
+  collection-title: "Proceedings of the AAAI Conference on Artificial Intelligence"
+  authors:
+    - family-names: Gu
+      given-names: Xungang
+    - family-names: Liu
+      given-names: Ming
+    - family-names: Li
+      given-names: Gang
+    - family-names: Wang
+      given-names: Hua
+    - family-names: Zhang
+      given-names: He
+    - family-names: Xu
+      given-names: Ruohua

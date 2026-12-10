@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "prm-complementarity"
+version = "0.1.0"
+description = "Compare and fuse process reward models on shared reasoning candidates"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/DeakinAINLP/PRM"
+
+[project.optional-dependencies]
+learn = ["torch>=2.2"]
+
+[project.scripts]
+prm-compare = "prm_complementarity.__main__:compare_main"
+prm-learn = "prm_complementarity.learn:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
