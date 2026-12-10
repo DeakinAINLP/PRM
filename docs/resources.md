@@ -1,8 +1,23 @@
-# Data, models, and attribution
+# Data and models
 
-The numerical records in this repository are keyed by question, candidate and split. They contain predictions, scores, folds and evaluation outcomes. The [paper index](reproduction.md) describes exactly which calculations each record supports. The PDF is the authors’ accepted AAAI 2027 manuscript. The diagrams in `paper/` are the figures from that manuscript. [AAAI accepted-version posting policy](https://aaai.org/aaai-publications/request-to-reproduce-copyrighted-materials/)
+## Released data
 
-## Upstream material
+| Experiment | Files in this repository |
+|---|---|
+| MedQA fusion | [Training and test step scores for four PRMs, fold assignments, and fusion outcomes](../experiments/medqa/README.md#files-and-units) |
+| PRM design comparisons | [Pairwise ranking statistics for nine PRMs, same-design and cross-design results, and paired teacher-view records](../experiments/design_controls/data/) |
+| PubMedQA, MMLU, and MATH-500 | [Question splits](../experiments/transfer/splits/) and [per-question test outcomes](../experiments/transfer/outcomes/) |
+
+The [reproduction guide](reproduction.md) maps these files to the paper's figures and tables. All three evaluation scripts run on CPU using the released records.
+
+## Model implementations
+
+- [Medical PRMs](../research/medical/README.md) — candidate generation, step labeling, PRM training, and scoring.
+- [Fusion](fusion.md) — combine two PRMs at the step or trajectory level. The [three-PRM experiment](../research/multi_prm/README.md) also includes capacity-matched single- and two-PRM controls.
+- [Teacher supervision](../research/teacher_scope/README.md) — paired examples showing how much reasoning the labeling teacher and the student can see.
+- [Math PRMs](../research/math/README.md) — generate solutions, score them with Qwen and Granite, and train a fuser on their hidden states.
+
+## Upstream datasets and models
 
 | Resource | Role in the experiments |
 |---|---|
@@ -15,4 +30,6 @@ The numerical records in this repository are keyed by question, candidate and sp
 | [Qwen2.5-Math-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Math-1.5B-Instruct) | Generates the 16 candidates for each mathematics problem. |
 | [Qwen2.5-Math-7B-PRM800K](https://huggingface.co/Qwen/Qwen2.5-Math-7B-PRM800K) · [Granite-3.3-8B-Math-PRM-v2](https://huggingface.co/ibm-granite/granite-3.3-8b-math-prm-v2) | Frozen mathematics PRMs. [Exact revisions used in the study](../experiments/transfer/README.md). |
 
-For raw question text, retrieved evidence, or third-party model weights, use the upstream source and its terms. The repository includes neither third-party weights nor the medical evidence corpus. The author-provided code and numeric result files currently have no separately specified open-source license. The paper and third-party resources keep their respective rights and attribution.
+## Attribution and licensing
+
+The PDF is the authors’ accepted manuscript. The paper and its figures follow [AAAI's publication terms](https://aaai.org/aaai-publications/request-to-reproduce-copyrighted-materials/). Third-party datasets and models retain their upstream licenses. No separate license has been specified for the authors' code or numerical records.
