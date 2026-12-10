@@ -1,6 +1,6 @@
 # Understanding Complementarity among Process Reward Models
 
-**AAAI 2027** · Xungang Gu, Ming Liu, Gang Li, Hua Wang, He Zhang, and Ruohua Xu
+**AAAI 2027** · [Xungang Gu](https://github.com/guxungang), Ming Liu, Gang Li, Hua Wang, He Zhang, and Ruohua Xu
 
 [Paper](paper/paper.pdf) · [Data and models](docs/resources.md) · [Reproduction guide](docs/reproduction.md)
 
@@ -41,7 +41,7 @@ For the input format, a worked MedQA example, and instructions for training a fu
 
 ## Data and models
 
-The repository includes [MedQA step scores and predictions](experiments/medqa/data/) and [test outcomes for all three transfer datasets](experiments/transfer/outcomes/). The [resource guide](docs/resources.md) lists the data splits, upstream models and training code. Trained PRM adapters, fuser checkpoints and hidden-state caches are not included.
+The repository includes [candidate scores for all nine PRMs and per-question design comparisons](experiments/design_controls/data/), [MedQA step scores and fusion predictions](experiments/medqa/data/), and [test outcomes for the three transfer datasets](experiments/transfer/outcomes/). The [resource guide](docs/resources.md) lists splits, upstream models and training code. Trained adapters, fuser checkpoints and hidden-state caches are not included.
 
 ## Citation
 

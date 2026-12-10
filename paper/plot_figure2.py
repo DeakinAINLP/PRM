@@ -69,7 +69,8 @@ def bars_axis(fig, rect, ylim, ticks, labels):
 def draw(output):
     controls = runpy.run_path(str(ROOT / 'experiments/design_controls/reproduce.py'))
     aliases = {name: short for short, name in NAMES.items()}
-    pairs = controls['read_csv']('nine_prm_pairs.csv')
+    native = runpy.run_path(str(ROOT / 'experiments/design_controls/native_scores.py'))
+    pairs = native['verify_native']()
     correlations = {frozenset((aliases[r['prm1']], aliases[r['prm2']])): float(r['mean_spearman'])
                     for r in pairs}
     same, mixed = controls['paired_designs']()

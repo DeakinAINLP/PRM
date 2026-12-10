@@ -5,7 +5,7 @@
 | Experiment | Files in this repository |
 |---|---|
 | MedQA fusion | [Training and test step scores for four PRMs, fold assignments, and fusion outcomes](../experiments/medqa/README.md#files-and-units) |
-| PRM design comparisons | [Pairwise ranking statistics for nine PRMs, same-design and cross-design results, and paired teacher-view records](../experiments/design_controls/data/) |
+| PRM design comparisons | [Native candidate scores for nine PRMs, selected candidates and outcomes for 24 fitted pair/seed combinations, and paired teacher-view records](../experiments/design_controls/README.md) |
 | PubMedQA, MMLU, and MATH-500 | [Question splits](../experiments/transfer/splits/) and [per-question test outcomes](../experiments/transfer/outcomes/) |
 
 The [reproduction guide](reproduction.md) maps these files to the paper's figures and tables. All three evaluation scripts run on CPU using the released records.

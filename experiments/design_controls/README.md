@@ -1,22 +1,22 @@
 # What changes when the PRM design changes?
 
-[Figure 2](../../paper/fig2_complementarity.pdf) compares candidate rankings across nine PRMs, then tests two design questions. Run the following command from the repository root:
+[Figure 2](../../paper/fig2_complementarity.pdf) compares candidate rankings across nine PRMs, then tests two design questions. To recompute the figure and both intervals from the underlying records, run from the repository root with NumPy installed:
 
 ```sh
-python3 experiments/design_controls/reproduce.py
+python3 experiments/design_controls/reproduce.py --from-records --bootstrap
 ```
 
 ## Figure 2a. Agreement between nine rankings
 
 For each MedQA test question, each PRM ranked the same 32 candidates. We computed Spearman correlation within each question using average ranks for ties and averaged over questions with a defined correlation for that pair. The 36 pair means range from −0.01 to 0.43, with a median of 0.22.
 
-[`nine_prm_pairs.csv`](data/nine_prm_pairs.csv) contains the full-precision pair summaries from the score audit. `both_wrong` is the fraction of questions on which neither member selected a correct trajectory. `pair_oracle` is the fraction on which at least one did. `headroom` subtracts the stronger member's accuracy from this oracle. These quantities refer to the members' first choices. The script summarizes the archived 36 pair means. A fresh nine-head correlation matrix requires candidate-level rankings for all nine models.
+[`native_scores.csv.gz`](data/native_scores.csv.gz) has one row per candidate (1,273 questions × 32 candidates). The first three columns identify the question, the zero-based candidate slot and its binary correctness. Each named PRM column is its native trajectory score. The largest score wins, with ties resolved by the lowest slot. The replay checks all nine Table 2 accuracies and conditional AUCs, and all 36 pair comparisons against the [published values](data/nine_prm_pairs.csv). `both_wrong` counts questions where both first choices are incorrect; `pair_oracle` counts those where either is correct. `headroom` is the oracle accuracy minus that of the stronger member.
 
 ## Figure 2b, left. Another training run or another design?
 
 The experiment trained two instances each of Correctness and Progress, using seeds 42 and 43. The same learned fusion architecture was applied to the two same-design pairs and all four cross-design pairs. Each pair used four fusion seeds. The script averages within pairs and then across the pairs in each group. Same-design pairs reach 0.710; mixing Correctness with Progress reaches 0.725. The difference calculated before rounding is +1.6 percentage points.
 
-[`paired_design_accuracy.csv`](data/paired_design_accuracy.csv) contains one test accuracy per pair and fuser seed. The accompanying [intervals](data/published_intervals.json) include the recorded paired-question interval for the group difference; the 24 seed-level accuracies suffice to recover the group means. Resampling those 24 accuracies would treat overlapping systems as independent experiments and would estimate a different quantity.
+[`design_predictions.csv.gz`](data/design_predictions.csv.gz) records the selected candidate and binary hit on every question for each of the six pairs and four fuser seeds (30,552 selections). The replay checks each hit against the selected candidate’s label and reconstructs all [24 run accuracies](data/paired_design_accuracy.csv). For each question, it averages the 16 cross-design outcomes and subtracts the average of the eight same-design outcomes. Resampling these 1,273 paired differences 10,000 times (seed 0) gives a gain of 1.59 percentage points, with a 95% interval of [0.68, 2.53].
 
 ## Figure 2b, right. How far ahead can the teacher read?
 

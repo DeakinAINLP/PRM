@@ -5,8 +5,8 @@ Run commands from the repository root. The table and figure numbers refer to [Un
 | Paper location | Inputs and calculation | Where to start |
 |---|---|---|
 | Table 1 and Figure 1 | Four dimensions, nine designs, each head’s supervision, inference input and aggregator | [Model recipes and source](../research/medical/README.md) · [Overview figure](../paper/fig1_overview.svg) |
-| Table 2 | Reported single-head selection accuracies and conditional within-question AUC. The released CSV contains the full-precision summary used for the rounded paper values. To compute native metrics on new candidate caches, use the scoring program. | [Nine-head table](../experiments/medqa/data/single_prm_metrics.csv) · [Native-score analysis](../research/medical/compare_channels.py) |
-| Figure 2a | Full-precision statistics for all 36 pairs. The summary reproduces the pair matrix; fresh estimation of all cells needs nine native candidate-score caches. | [Pairwise data](../experiments/design_controls/data/nine_prm_pairs.csv) · [Redraw Figure 2](../paper/plot_figure2.py) · [Design comparisons](../experiments/design_controls/README.md) |
+| Table 2 | Compute each head’s selection accuracy and conditional within-question AUC from its scores for 32 candidates per question. | [Native candidate scores](../experiments/design_controls/data/native_scores.csv.gz) · [Reference values](../experiments/medqa/data/single_prm_metrics.csv) |
+| Figure 2a | Compute all 36 pairwise ranking correlations from the same nine sets of scores. | [Reproduction and data format](../experiments/design_controls/README.md) · [Redraw Figure 2](../paper/plot_figure2.py) |
 | Figure 2b | Same-design and cross-design pairings; separate controlled experiment comparing prefix-only and full-view teachers. The student always sees the prefix. | [Reproduction, inputs and interval definitions](../experiments/design_controls/README.md) · [Paired teacher inputs](../research/teacher_scope/README.md) · [Paper figure](../paper/fig2_complementarity.pdf) |
 | Table 3a | Five fixed pairs, six learned configurations, four seeds. Configuration selection uses training folds. All test accuracies are recomputed from per-question hits. | [MedQA reproduction](../experiments/medqa/README.md) · [Original training implementation](../research/medical/fit_fusion.py) |
 | Figure 3 | Changes in accuracy when one, neither, or both single heads select correctly; computed for all five pairs under step-level Residual. | [Run the decomposition](../experiments/medqa/reproduce.py) · [Redraw from the records](../paper/plot_figure3.py) · [Paper figure](../paper/fig3_gains_losses.pdf) |
@@ -29,7 +29,7 @@ The commands above read numerical records already in the repository. For optiona
 python3 -m pip install numpy matplotlib
 python3 experiments/medqa/bootstrap.py --headline-only  # MedQA, learned Correctness + Progress
 python3 experiments/medqa/bootstrap.py                  # All reported comparisons in the replay
-python3 experiments/design_controls/reproduce.py --bootstrap
+python3 experiments/design_controls/reproduce.py --from-records --bootstrap
 python3 experiments/transfer/reproduce.py --intervals --seeds
 python3 paper/plot_figure2.py --output outputs/figure2.pdf
 python3 paper/plot_figure3.py --output outputs/figure3.pdf
